@@ -207,11 +207,11 @@ sf::Color ImageGen::randomColor() {
 }
 
 std::string ImageGen::colorToString(const sf::Color color) const {
-    std::stringstream str;
-    str << "R:"  << static_cast<int>(color.r) 
+    std::stringstream ss;
+    ss << "R:"  << static_cast<int>(color.r) 
         << " G:" << static_cast<int>(color.g) 
         << " B:" << static_cast<int>(color.b);
-    return str.str();
+    return ss.str();
 }
 
 void ImageGen::save(const sf::Image& image) const {
