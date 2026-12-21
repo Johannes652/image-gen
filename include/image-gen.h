@@ -1,10 +1,13 @@
 #pragma once
 
+#include "shape-mutations.h"
 #include <SFML/Graphics.hpp>
 #include <SFML/System/Vector2.hpp>
 #include <random>
 #include <string>
 #include <utility>
+#include <stdint.h>
+#include <vector>
 
 class ImageGen {
 public:
@@ -29,4 +32,12 @@ private:
     sf::RectangleShape createRandomRect();
     sf::Color randomColor();
     void save(const sf::Image& image) const;
+
+    std::vector<uint8_t> canvasPixels;
+    sf::Texture displayTexture;
+    sf::Sprite displaySprite;
+
+    // ssize_t evaluateRectDelta(const RectMutation& m);
+    // ssize_t evaluateCircleDelta(const CircleMutation& m);
+    ssize_t evaluateDelta(const Mutation& m);
 };

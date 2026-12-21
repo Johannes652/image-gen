@@ -16,7 +16,9 @@ ImageGen::ImageGen(const sf::Image& image, const std::string& shapeType) :
     windowResolution(image.getSize()),
     sourceImage(image),
     sourceImageSize(image.getSize()),
-    rng(std::random_device{}())
+    rng(std::random_device{}()),
+    displayTexture(windowResolution),
+    displaySprite(displayTexture)
 {
     window.create(sf::VideoMode(windowResolution), "Image Gen", sf::Style::Titlebar | sf::Style::Close);
     window.setFramerateLimit(FRAMERATE);
@@ -24,12 +26,18 @@ ImageGen::ImageGen(const sf::Image& image, const std::string& shapeType) :
     if (icon.loadFromMemory(image_gen_png, image_gen_png_len)) {
         window.setIcon(icon.getSize(), icon.getPixelsPtr());
     }
+
+    // Initialize canvasPixels with opaque black pixels
+    canvasPixels.reserve(windowResolution.x * windowResolution.y * 4);
+    for (size_t i = 3; i < canvasPixels.size(); i+=4) {
+        canvasPixels[i] = 255;
+    }
 }
 
 void ImageGen::loop() {
-    sf::RenderTexture canvas(windowResolution);
-    canvas.clear(sf::Color::Black);
-    canvas.display();
+    // canvas.clear(sf::Color::Black);
+    // canvas.display();
+
 
     while (window.isOpen()) {
         
@@ -42,7 +50,7 @@ void ImageGen::loop() {
             else if (const auto* keyEvent = event->getIf<sf::Event::KeyPressed>()) {
                 if (keyEvent->code == sf::Keyboard::Key::C && keyEvent->control) {
                     std::cout << "Ctrl+C detected. Saving image...\n";
-                    sf::Image finalImage = canvas.getTexture().copyToImage();
+                    sf::Image finalImage {windowResolution, canvasPixels.data()};
 
                     save(finalImage);
 
@@ -51,40 +59,44 @@ void ImageGen::loop() {
                 }
             }
         }
-        // Convert window pixels to sf::Image
-        sf::Image baseImage = canvas.getTexture().copyToImage();
 
         // Draw a random mutation and get its affected bounding box
-        auto coords = mutateCanvas(canvas);
+        //auto coords = mutateCanvas()
 
-        // Calculate color error of baseImage in the affected region
-        size_t oldError = calculateColorError(baseImage, coords);
-        
-        canvas.display();
-        
-        // Calculate new color error after mutation
-        sf::Image mutatedImage = canvas.getTexture().copyToImage();
-        size_t newError = calculateColorError(mutatedImage, coords);
+        // // Convert window pixels to sf::Image
+        // sf::Image baseImage = canvas.getTexture().copyToImage();
 
-        // Determine if new error is better than old error
-        if (newError >= oldError) {
-            std::cout << "Old iteration was better!\n";
-            // Old was better, restore previous canvas state
-            sf::Texture baseTexture;
-            if (baseTexture.loadFromImage(baseImage)) {
-                sf::Sprite restoreSprite(baseTexture);
-                canvas.draw(restoreSprite);
-                canvas.display();
-            }
-        }
-        else {
-            std::cout << "New iteration is better!\n";
-        }
+        // // Draw a random mutation and get its affected bounding box
+        // auto coords = mutateCanvas(canvas);
+
+        // // Calculate color error of baseImage in the affected region
+        // size_t oldError = calculateColorError(baseImage, coords);
+        
+        // canvas.display();
+        
+        // // Calculate new color error after mutation
+        // sf::Image mutatedImage = canvas.getTexture().copyToImage();
+        // size_t newError = calculateColorError(mutatedImage, coords);
+
+        // // Determine if new error is better than old error
+        // if (newError >= oldError) {
+        //     std::cout << "Old iteration was better!\n";
+        //     // Old was better, restore previous canvas state
+        //     sf::Texture baseTexture;
+        //     if (baseTexture.loadFromImage(baseImage)) {
+        //         sf::Sprite restoreSprite(baseTexture);
+        //         canvas.draw(restoreSprite);
+        //         canvas.display();
+        //     }
+        // }
+        // else {
+        //     std::cout << "New iteration is better!\n";
+        // }
 
         // Draw to window
+        displayTexture.update(canvasPixels.data());
         window.clear();
-        sf::Sprite windowSprite(canvas.getTexture());
-        window.draw(windowSprite);
+        window.draw(displaySprite);
         window.display();
     }
 }
@@ -242,4 +254,48 @@ void ImageGen::save(const sf::Image& image) const {
     } else {
         std::cerr << "Failed to save image.\n";
     }
+}
+
+ssize_t ImageGen::evaluateDelta(const Mutation& m) {
+    const int alpha = m.color.a;
+    const int invAlpha = 255-alpha;
+    const int rAlpha = m.color.r * alpha;
+    const int gAlpha = m.color.g * alpha;
+    const int bAlpha = m.color.b * alpha;
+
+    const uint8_t *src = sourceImage.getPixelsPtr();
+    const uint8_t *cur = canvasPixels.data();
+    const int width = static_cast<int>(sourceImageSize.x);
+
+    ssize_t delta = 0;
+
+    std::visit(overloaded{
+        [&](const RectShape& s) {
+            const int x0 = s.x;
+            const int x1 = x0+s.width;
+            const int y0 = s.y;
+            const int y1 = y0+s.width;
+            
+            for (int y = y0; y < y1; ++y) {
+                size_t idx = static_cast<size_t>(y * width + x0) * 4;
+                for (int x = x0; x < x1; ++x, idx+=4) {
+                    const int curR = cur[idx], curG = cur[idx+1], curB = cur[idx+2];
+                    const int srcR = src[idx], srcG = src[idx+1], srcB = src[idx+2];
+
+                    const int newR = (rAlpha + curR * invAlpha) / 255;
+                    const int newG = (gAlpha + curG * invAlpha) / 255;
+                    const int newB = (bAlpha + curB * invAlpha) / 255;
+            
+                    const int oldDiff = std::abs(srcR - curR) + std::abs(srcG - curG) + std::abs(srcB - curB);
+                    const int newDiff = std::abs(srcR - newR) + std::abs(srcG - newG) + std::abs(srcB - newB);
+                    delta += (newDiff - oldDiff);
+                }
+            }
+        },
+        [&](const CircleShape& s) {
+            // ...
+        }
+    }, m.shape);
+
+    return delta;
 }
