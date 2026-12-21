@@ -8,15 +8,15 @@
 #include <iomanip>
 #include <sstream>
 #include <algorithm>
+#include <unordered_map>
+#include <string_view>
 
 #define FRAMERATE 0
 
 ImageGen::ImageGen(const sf::Image& image, const std::string& shapeType) :
-    shapeType(shapeType),
     windowResolution(image.getSize()),
     sourceImage(image),
     sourceImageSize(image.getSize()),
-    rng(std::random_device{}()),
     displayTexture(windowResolution),
     displaySprite(displayTexture)
 {
@@ -28,16 +28,22 @@ ImageGen::ImageGen(const sf::Image& image, const std::string& shapeType) :
     }
 
     // Initialize canvasPixels with opaque black pixels
-    canvasPixels.reserve(windowResolution.x * windowResolution.y * 4);
+    canvasPixels.resize(windowResolution.x * windowResolution.y * 4);
     for (size_t i = 3; i < canvasPixels.size(); i+=4) {
         canvasPixels[i] = 255;
     }
+
+    static const std::unordered_map<std::string_view, MutationGenerator> generators = {
+        {"rect",      &ImageGen::randomRect},
+        {"rectangle", &ImageGen::randomRect},
+        {"circle",    &ImageGen::randomCircle},
+    };
+    auto it = generators.find(shapeType);
+    generateMutation = (it != generators.end()) ? it->second : &ImageGen::randomCircle; // default to circles
 }
 
 void ImageGen::loop() {
-    // canvas.clear(sf::Color::Black);
-    // canvas.display();
-
+    std::mt19937 gen(std::random_device{}());
 
     while (window.isOpen()) {
         
@@ -60,170 +66,79 @@ void ImageGen::loop() {
             }
         }
 
-        // Draw a random mutation and get its affected bounding box
-        //auto coords = mutateCanvas()
-
-        // // Convert window pixels to sf::Image
-        // sf::Image baseImage = canvas.getTexture().copyToImage();
-
-        // // Draw a random mutation and get its affected bounding box
-        // auto coords = mutateCanvas(canvas);
-
-        // // Calculate color error of baseImage in the affected region
-        // size_t oldError = calculateColorError(baseImage, coords);
-        
-        // canvas.display();
-        
-        // // Calculate new color error after mutation
-        // sf::Image mutatedImage = canvas.getTexture().copyToImage();
-        // size_t newError = calculateColorError(mutatedImage, coords);
-
-        // // Determine if new error is better than old error
-        // if (newError >= oldError) {
-        //     std::cout << "Old iteration was better!\n";
-        //     // Old was better, restore previous canvas state
-        //     sf::Texture baseTexture;
-        //     if (baseTexture.loadFromImage(baseImage)) {
-        //         sf::Sprite restoreSprite(baseTexture);
-        //         canvas.draw(restoreSprite);
-        //         canvas.display();
-        //     }
-        // }
-        // else {
-        //     std::cout << "New iteration is better!\n";
-        // }
+        // Attempt a mutation
+        Mutation m = (this->*generateMutation)(gen);
+        if (evaluateDelta(m) < 0) {
+            mutateCanvas(m);
+            displayTexture.update(canvasPixels.data());
+        }
 
         // Draw to window
-        displayTexture.update(canvasPixels.data());
         window.clear();
         window.draw(displaySprite);
         window.display();
     }
 }
 
-size_t ImageGen::calculateColorError(const sf::Image& image, const std::pair<sf::Vector2u, sf::Vector2u>& coords) const {
-    if (sourceImage.getSize() != image.getSize()) {
-        std::cout << "Images not equal size!";
-        return 0;
-    }
+void ImageGen::mutateCanvas(const Mutation& m) {
+    const int alpha = m.color.a;
+    const int invAlpha = 255 - alpha;
+    const int rAlpha = m.color.r * alpha;
+    const int gAlpha = m.color.g * alpha;
+    const int bAlpha = m.color.b * alpha;
 
-    auto startCoords = coords.first;
-    auto endCoords = coords.second;
+    uint8_t* cur = canvasPixels.data();
+    const int width = static_cast<int>(sourceImageSize.x);
 
-    size_t totalError {0};
-
-    const uint8_t* sourceImagePixels = sourceImage.getPixelsPtr();
-    const uint8_t* windowImagePixels = image.getPixelsPtr();
-
-    size_t spliceWidthBytes = (endCoords.x - startCoords.x) * 4;
-    size_t imageWidth = sourceImageSize.x;
-
-    uint8_t redDifference{0}, greenDifference{0}, blueDifference{0};
-
-    // Iterate row by row through the splice
-    for (size_t y = startCoords.y; y < endCoords.y; ++y) {
-        // Calculate the exact 1D byte index where this specific row starts in the image array
-        size_t rowStartIndex = (y * imageWidth + startCoords.x) * 4;
-        size_t rowEndIndex = rowStartIndex + spliceWidthBytes;
-
-        // Now iterate through the pixels of the row
-        for (size_t x = rowStartIndex; x < rowEndIndex; x += 4) {
-            redDifference =     static_cast<uint8_t>(std::abs(sourceImagePixels[x]   - windowImagePixels[x]));
-            greenDifference =   static_cast<uint8_t>(std::abs(sourceImagePixels[x+1] - windowImagePixels[x+1]));
-            blueDifference =    static_cast<uint8_t>(std::abs(sourceImagePixels[x+2] - windowImagePixels[x+2]));
-
-            totalError += (redDifference + greenDifference + blueDifference);
+    forEachSpan(m, [&](int y, int x0, int x1) {
+        size_t idx = static_cast<size_t>(y * width + x0) * 4;
+        for (int x = x0; x < x1; ++x, idx += 4) {
+            cur[idx]     = static_cast<uint8_t>((rAlpha + cur[idx]     * invAlpha) / 255);
+            cur[idx + 1] = static_cast<uint8_t>((gAlpha + cur[idx + 1] * invAlpha) / 255);
+            cur[idx + 2] = static_cast<uint8_t>((bAlpha + cur[idx + 2] * invAlpha) / 255);
         }
-    }
-
-    return totalError;
+    });
 }
 
-std::pair<sf::Vector2u, sf::Vector2u> ImageGen::mutateCanvas(sf::RenderTexture& canvas) {
-    auto applyShape = [&](sf::Shape& shape) -> std::pair<sf::Vector2u, sf::Vector2u> {
-        shape.setFillColor(randomColor());
-        canvas.draw(shape);
-
-        const sf::FloatRect bounds = shape.getGlobalBounds();
-        const int maxX = static_cast<int>(windowResolution.x);
-        const int maxY = static_cast<int>(windowResolution.y);
-
-        sf::Vector2u topLeft {
-            static_cast<unsigned int>(std::clamp(static_cast<int>(std::floor(bounds.position.x)), 0, maxX)),
-            static_cast<unsigned int>(std::clamp(static_cast<int>(std::floor(bounds.position.y)), 0, maxY))
-        };
-        sf::Vector2u bottomRight {
-            static_cast<unsigned int>(std::clamp(static_cast<int>(std::ceil(bounds.position.x + bounds.size.x)), 0, maxX)),
-            static_cast<unsigned int>(std::clamp(static_cast<int>(std::ceil(bounds.position.y + bounds.size.y)), 0, maxY))
-        };
-        return {topLeft, bottomRight};
-    };
-
-    if (shapeType == "rectangle" || shapeType == "rect") {
-        sf::RectangleShape rect = createRandomRect();
-        return applyShape(rect);
-    }
-
-    // Defaults to circle shapes
-    sf::CircleShape circle = createRandomCircle();
-    return applyShape(circle);
-}
-
-sf::CircleShape ImageGen::createRandomCircle() {
-    sf::CircleShape circle;
-
+Mutation ImageGen::randomCircle(std::mt19937& gen) {
     // SIZE: 1 <= radius <= min(windowSize) / 4
-    int maxRadius = std::max(1, static_cast<int>(std::min(windowResolution.x, windowResolution.y) >> 2));
-    int radius = std::uniform_int_distribution<int>{1, maxRadius}(rng);
-    circle.setRadius(static_cast<float>(radius));
+    static int maxRadius = std::max(1, static_cast<int>(std::min(windowResolution.x, windowResolution.y) / 4));
+    const int radius = std::uniform_int_distribution<int>{1, maxRadius}(gen);
 
     // POSITION: -2*radius <= pos <= windowSize + 2*radius
-    int minPos = -2 * radius;
-    int maxXPos = static_cast<int>(windowResolution.x) + 2 * radius;
-    int maxYPos = static_cast<int>(windowResolution.y) + 2 * radius;
-    float xpos = static_cast<float>(std::uniform_int_distribution<int>{minPos, maxXPos}(rng));
-    float ypos = static_cast<float>(std::uniform_int_distribution<int>{minPos, maxYPos}(rng));
-    circle.setPosition({xpos, ypos});
+    const int minPos = -radius;
+    const int maxXPos = static_cast<int>(windowResolution.x) + radius;
+    const int maxYPos = static_cast<int>(windowResolution.y) + radius;
+    const int xpos = std::uniform_int_distribution<int>{minPos, maxXPos}(gen);
+    const int ypos = std::uniform_int_distribution<int>{minPos, maxYPos}(gen);
 
-    return circle;
+    return { CircleShape{xpos, ypos, radius}, randomColor(gen) };
 }
 
-sf::RectangleShape ImageGen::createRandomRect() {
-    sf::RectangleShape rect;
-
+Mutation ImageGen::randomRect(std::mt19937& gen) {
     // SIZE: 1 <= xsize <= windowx / 4, 1 <= ysize <= windowy / 4
-    int maxXSize = std::max(1, static_cast<int>(windowResolution.x >> 2));
-    int maxYSize = std::max(1, static_cast<int>(windowResolution.y >> 2));
-    int xsize = std::uniform_int_distribution<int>{1, maxXSize}(rng);
-    int ysize = std::uniform_int_distribution<int>{1, maxYSize}(rng);
-    rect.setSize({static_cast<float>(xsize), static_cast<float>(ysize)});
+    static int maxXSize = std::max(1, static_cast<int>(windowResolution.x / 4));
+    static int maxYSize = std::max(1, static_cast<int>(windowResolution.y / 4));
+    const int xsize = std::uniform_int_distribution<int>{1, maxXSize}(gen);
+    const int ysize = std::uniform_int_distribution<int>{1, maxYSize}(gen);
 
     // POSITION: -size <= pos <= windowSize
-    int maxXPos = static_cast<int>(windowResolution.x);
-    int maxYPos = static_cast<int>(windowResolution.y);
-    float xpos = static_cast<float>(std::uniform_int_distribution<int>{-xsize, maxXPos}(rng));
-    float ypos = static_cast<float>(std::uniform_int_distribution<int>{-ysize, maxYPos}(rng));
-    rect.setPosition({xpos, ypos});
+    static int maxXPos = static_cast<int>(windowResolution.x);
+    static int maxYPos = static_cast<int>(windowResolution.y);
+    const int xpos = std::uniform_int_distribution<int>{-xsize, maxXPos}(gen);
+    const int ypos = std::uniform_int_distribution<int>{-ysize, maxYPos}(gen);
 
-    return rect;
+    return { RectShape{xpos, ypos, xsize, ysize}, randomColor(gen) };
 }
 
-sf::Color ImageGen::randomColor() {
+sf::Color ImageGen::randomColor(std::mt19937& gen) {
     std::uniform_int_distribution<int> colorDistrib(0, 255);
     return {
-        static_cast<uint8_t>(colorDistrib(rng)),
-        static_cast<uint8_t>(colorDistrib(rng)),
-        static_cast<uint8_t>(colorDistrib(rng)),
-        static_cast<uint8_t>(colorDistrib(rng))
+        static_cast<uint8_t>(colorDistrib(gen)),
+        static_cast<uint8_t>(colorDistrib(gen)),
+        static_cast<uint8_t>(colorDistrib(gen)),
+        static_cast<uint8_t>(colorDistrib(gen))
     };
-}
-
-std::string ImageGen::colorToString(const sf::Color color) const {
-    std::stringstream ss;
-    ss << "R:"  << static_cast<int>(color.r) 
-        << " G:" << static_cast<int>(color.g) 
-        << " B:" << static_cast<int>(color.b);
-    return ss.str();
 }
 
 void ImageGen::save(const sf::Image& image) const {
@@ -269,33 +184,21 @@ ssize_t ImageGen::evaluateDelta(const Mutation& m) {
 
     ssize_t delta = 0;
 
-    std::visit(overloaded{
-        [&](const RectShape& s) {
-            const int x0 = s.x;
-            const int x1 = x0+s.width;
-            const int y0 = s.y;
-            const int y1 = y0+s.width;
-            
-            for (int y = y0; y < y1; ++y) {
-                size_t idx = static_cast<size_t>(y * width + x0) * 4;
-                for (int x = x0; x < x1; ++x, idx+=4) {
-                    const int curR = cur[idx], curG = cur[idx+1], curB = cur[idx+2];
-                    const int srcR = src[idx], srcG = src[idx+1], srcB = src[idx+2];
+    forEachSpan(m, [&](int y, int x0, int x1) {
+        size_t idx = static_cast<size_t>(y * width + x0) * 4;
+        for (int x = x0; x < x1; ++x, idx+=4) {
+            const int curR = cur[idx], curG = cur[idx+1], curB = cur[idx+2];
+            const int srcR = src[idx], srcG = src[idx+1], srcB = src[idx+2];
 
-                    const int newR = (rAlpha + curR * invAlpha) / 255;
-                    const int newG = (gAlpha + curG * invAlpha) / 255;
-                    const int newB = (bAlpha + curB * invAlpha) / 255;
-            
-                    const int oldDiff = std::abs(srcR - curR) + std::abs(srcG - curG) + std::abs(srcB - curB);
-                    const int newDiff = std::abs(srcR - newR) + std::abs(srcG - newG) + std::abs(srcB - newB);
-                    delta += (newDiff - oldDiff);
-                }
-            }
-        },
-        [&](const CircleShape& s) {
-            // ...
+            const int newR = (rAlpha + curR * invAlpha) / 255;
+            const int newG = (gAlpha + curG * invAlpha) / 255;
+            const int newB = (bAlpha + curB * invAlpha) / 255;
+    
+            const int oldDiff = std::abs(srcR - curR) + std::abs(srcG - curG) + std::abs(srcB - curB);
+            const int newDiff = std::abs(srcR - newR) + std::abs(srcG - newG) + std::abs(srcB - newB);
+            delta += (newDiff - oldDiff);
         }
-    }, m.shape);
+    });
 
     return delta;
 }

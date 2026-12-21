@@ -5,7 +5,7 @@
 template <class... Ts>
 struct overloaded : Ts... { using Ts::operator()...; };
 
-struct RectShape   { int x, y, width, height; };
+struct RectShape { int x, y, width, height; };
 struct CircleShape { int cx, cy, radius; };
 
 struct Mutation {
