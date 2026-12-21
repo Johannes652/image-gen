@@ -10,8 +10,9 @@
 #include <algorithm>
 #include <unordered_map>
 #include <string_view>
+#include <barrier>
 
-#define FRAMERATE 0
+#define FRAMERATE 60
 
 ImageGen::ImageGen(const sf::Image& image, const std::string& shapeType) :
     windowResolution(image.getSize()),
@@ -32,6 +33,8 @@ ImageGen::ImageGen(const sf::Image& image, const std::string& shapeType) :
     for (size_t i = 3; i < canvasPixels.size(); i+=4) {
         canvasPixels[i] = 255;
     }
+    displayPixels = canvasPixels;
+    displayTexture.update(canvasPixels.data());
 
     static const std::unordered_map<std::string_view, MutationGenerator> generators = {
         {"rect",      &ImageGen::randomRect},
@@ -43,7 +46,59 @@ ImageGen::ImageGen(const sf::Image& image, const std::string& shapeType) :
 }
 
 void ImageGen::loop() {
-    std::mt19937 gen(std::random_device{}());
+    // Setup threads etc
+    std::random_device rd;
+    const unsigned int hw = std::thread::hardware_concurrency();
+    const unsigned int numThreads = (hw > 1) ? hw - 1 : 1;
+    const unsigned int batchPerThread {16};
+    candidates.resize(numThreads);
+    bool stopBatch = false;
+
+    auto onBatchComplete = [&]() noexcept {
+        // Find best candidate in batch
+        const Candidate* best = &candidates[0];
+        for (const auto& c : candidates) {
+            if (c.fit > best->fit) best = &c;
+        }
+
+        // Apply candidate (if beneficial)
+        if (best->fit > 0) {
+            mutateCanvas(best->mutation);
+
+            std::unique_lock lock(displayMtx, std::try_to_lock);
+            if (lock.owns_lock() && !frameDirty) {
+                std::copy(canvasPixels.begin(), canvasPixels.end(), displayPixels.begin());
+                frameDirty = true;
+            }
+        }
+
+        stopBatch = !running.load(std::memory_order_relaxed);
+    };
+
+    std::barrier syncPoint(numThreads, onBatchComplete);
+
+    for (unsigned int i = 0; i < numThreads; ++i) {
+        const uint32_t seed = rd();
+
+        workers.emplace_back([this, i, seed, batchPerThread, &syncPoint, &stopBatch] {
+            std::mt19937 gen(seed);
+            
+            while(!stopBatch) {
+                Candidate best {{}, 0};
+                for (unsigned int k = 0; k < batchPerThread; ++k) {
+                    Mutation m = (this->*generateMutation)(gen);
+                    int64_t fit = evaluateDelta(m);
+                    if (fit > best.fit) {
+                        best = {m, fit};
+                    }
+                }
+                candidates[i] = best;
+                syncPoint.arrive_and_wait();
+            }
+        });
+    }
+
+    bool shouldSave {false};
 
     while (window.isOpen()) {
         
@@ -51,32 +106,49 @@ void ImageGen::loop() {
             
             if (event->is<sf::Event::Closed>()) {
                 window.close();
-                return;
             }
             else if (const auto* keyEvent = event->getIf<sf::Event::KeyPressed>()) {
                 if (keyEvent->code == sf::Keyboard::Key::C && keyEvent->control) {
                     std::cout << "Ctrl+C detected. Saving image...\n";
-                    sf::Image finalImage {windowResolution, canvasPixels.data()};
-
-                    save(finalImage);
-
                     window.close();
-                    return;
+                    shouldSave = true;
                 }
             }
         }
 
-        // Attempt a mutation
-        Mutation m = (this->*generateMutation)(gen);
-        if (evaluateDelta(m) < 0) {
-            mutateCanvas(m);
-            displayTexture.update(canvasPixels.data());
+        if (!window.isOpen()) {
+            break;
+        }
+
+        // Upload latest snapshot if workers produced a new frame
+        {
+            std::lock_guard lock(displayMtx);
+            if (frameDirty) {
+                displayTexture.update(displayPixels.data());
+                frameDirty = false;
+            }
         }
 
         // Draw to window
         window.clear();
         window.draw(displaySprite);
         window.display();
+    }
+
+    // Signal workers to stop after their current batch
+    running.store(false, std::memory_order_relaxed);
+
+    // Join ALL workers BEFORE syncPoint/stopBatch go out of scope
+    // and BEFORE reading canvasPixels to save
+    for (auto& w : workers) {
+        if (w.joinable()) w.join();
+    }
+    workers.clear();
+
+    // Safe to read canvasPixels now — zero worker threads are running
+    if (shouldSave) {
+        sf::Image finalImage{windowResolution, canvasPixels.data()};
+        save(finalImage);
     }
 }
 
@@ -102,7 +174,7 @@ void ImageGen::mutateCanvas(const Mutation& m) {
 
 Mutation ImageGen::randomCircle(std::mt19937& gen) {
     // SIZE: 1 <= radius <= min(windowSize) / 4
-    static int maxRadius = std::max(1, static_cast<int>(std::min(windowResolution.x, windowResolution.y) / 4));
+    const int maxRadius = std::max(1, static_cast<int>(std::min(windowResolution.x, windowResolution.y) / 4));
     const int radius = std::uniform_int_distribution<int>{1, maxRadius}(gen);
 
     // POSITION: -2*radius <= pos <= windowSize + 2*radius
@@ -117,14 +189,14 @@ Mutation ImageGen::randomCircle(std::mt19937& gen) {
 
 Mutation ImageGen::randomRect(std::mt19937& gen) {
     // SIZE: 1 <= xsize <= windowx / 4, 1 <= ysize <= windowy / 4
-    static int maxXSize = std::max(1, static_cast<int>(windowResolution.x / 4));
-    static int maxYSize = std::max(1, static_cast<int>(windowResolution.y / 4));
+    const int maxXSize = std::max(1, static_cast<int>(windowResolution.x / 4));
+    const int maxYSize = std::max(1, static_cast<int>(windowResolution.y / 4));
     const int xsize = std::uniform_int_distribution<int>{1, maxXSize}(gen);
     const int ysize = std::uniform_int_distribution<int>{1, maxYSize}(gen);
 
     // POSITION: -size <= pos <= windowSize
-    static int maxXPos = static_cast<int>(windowResolution.x);
-    static int maxYPos = static_cast<int>(windowResolution.y);
+    const int maxXPos = static_cast<int>(windowResolution.x);
+    const int maxYPos = static_cast<int>(windowResolution.y);
     const int xpos = std::uniform_int_distribution<int>{-xsize, maxXPos}(gen);
     const int ypos = std::uniform_int_distribution<int>{-ysize, maxYPos}(gen);
 
@@ -171,7 +243,7 @@ void ImageGen::save(const sf::Image& image) const {
     }
 }
 
-ssize_t ImageGen::evaluateDelta(const Mutation& m) {
+int64_t ImageGen::evaluateDelta(const Mutation& m) {
     const int alpha = m.color.a;
     const int invAlpha = 255-alpha;
     const int rAlpha = m.color.r * alpha;
@@ -182,7 +254,7 @@ ssize_t ImageGen::evaluateDelta(const Mutation& m) {
     const uint8_t *cur = canvasPixels.data();
     const int width = static_cast<int>(sourceImageSize.x);
 
-    ssize_t delta = 0;
+    int64_t delta = 0;
 
     forEachSpan(m, [&](int y, int x0, int x1) {
         size_t idx = static_cast<size_t>(y * width + x0) * 4;
@@ -196,7 +268,7 @@ ssize_t ImageGen::evaluateDelta(const Mutation& m) {
     
             const int oldDiff = std::abs(srcR - curR) + std::abs(srcG - curG) + std::abs(srcB - curB);
             const int newDiff = std::abs(srcR - newR) + std::abs(srcG - newG) + std::abs(srcB - newB);
-            delta += (newDiff - oldDiff);
+            delta += (oldDiff - newDiff); // higher delta means better fit
         }
     });
 

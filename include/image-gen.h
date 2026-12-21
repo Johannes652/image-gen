@@ -9,6 +9,9 @@
 #include <random>
 #include <string>
 #include <vector>
+#include <thread>
+#include <mutex> 
+#include <atomic>
 
 class ImageGen {
 public:
@@ -27,7 +30,7 @@ private:
     sf::Sprite displaySprite;
 
     void mutateCanvas(const Mutation& m);
-    ssize_t evaluateDelta(const Mutation& m);
+    int64_t evaluateDelta(const Mutation& m);
     Mutation randomCircle(std::mt19937& gen);
     Mutation randomRect(std::mt19937& gen);
     sf::Color randomColor(std::mt19937& gen);
@@ -38,6 +41,13 @@ private:
 
     using MutationGenerator = Mutation (ImageGen::*)(std::mt19937&);
     MutationGenerator generateMutation;
+
+    std::vector<uint8_t> displayPixels;
+    std::mutex displayMtx;
+    bool frameDirty {false};
+    std::atomic<bool> running{true};
+    std::vector<std::thread> workers;
+    std::vector<Candidate> candidates;
 };
 
 template <typename Func>
