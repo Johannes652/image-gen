@@ -22,8 +22,8 @@ private:
     sf::RenderWindow window;
     sf::Vector2u windowResolution;
 
-    sf::Image sourceImage;
-    sf::Vector2u sourceImageSize;
+    const sf::Image sourceImage;
+    const sf::Vector2u sourceImageSize;
 
     std::vector<uint8_t> canvasPixels;
     sf::Texture displayTexture;

@@ -4,7 +4,6 @@
 #include <iostream>
 #include <filesystem>
 #include <chrono>
-#include <cmath>
 #include <iomanip>
 #include <sstream>
 #include <algorithm>
@@ -18,7 +17,7 @@ ImageGen::ImageGen(const sf::Image& image, const std::string& shapeType) :
     windowResolution(image.getSize()),
     sourceImage(image),
     sourceImageSize(image.getSize()),
-    displayTexture(windowResolution),
+    displayTexture(sourceImageSize),
     displaySprite(displayTexture)
 {
     window.create(sf::VideoMode(windowResolution), "Image Gen", sf::Style::Titlebar | sf::Style::Close);
@@ -29,7 +28,7 @@ ImageGen::ImageGen(const sf::Image& image, const std::string& shapeType) :
     }
 
     // Initialize canvasPixels with opaque black pixels
-    canvasPixels.resize(windowResolution.x * windowResolution.y * 4);
+    canvasPixels.resize(sourceImageSize.x * sourceImageSize.y * 4);
     for (size_t i = 3; i < canvasPixels.size(); i+=4) {
         canvasPixels[i] = 255;
     }
@@ -42,7 +41,7 @@ ImageGen::ImageGen(const sf::Image& image, const std::string& shapeType) :
         {"circle",    &ImageGen::randomCircle},
     };
     auto it = generators.find(shapeType);
-    generateMutation = (it != generators.end()) ? it->second : &ImageGen::randomCircle; // default to circles
+    generateMutation = (it != generators.end()) ? it->second : &ImageGen::randomCircle; // choose shape type from map, default to circles
 }
 
 void ImageGen::loop() {
@@ -145,9 +144,9 @@ void ImageGen::loop() {
     }
     workers.clear();
 
-    // Safe to read canvasPixels now — zero worker threads are running
+    // Safe to read canvasPixels now - zero worker threads are running
     if (shouldSave) {
-        sf::Image finalImage{windowResolution, canvasPixels.data()};
+        sf::Image finalImage{sourceImageSize, canvasPixels.data()};
         save(finalImage);
     }
 }
@@ -174,13 +173,13 @@ void ImageGen::mutateCanvas(const Mutation& m) {
 
 Mutation ImageGen::randomCircle(std::mt19937& gen) {
     // SIZE: 1 <= radius <= min(windowSize) / 4
-    const int maxRadius = std::max(1, static_cast<int>(std::min(windowResolution.x, windowResolution.y) / 4));
+    const int maxRadius = std::max(1, static_cast<int>(std::min(sourceImageSize.x, sourceImageSize.y) / 4));
     const int radius = std::uniform_int_distribution<int>{1, maxRadius}(gen);
 
-    // POSITION: -2*radius <= pos <= windowSize + 2*radius
+    // POSITION: -radius <= pos <= windowSize + radius
     const int minPos = -radius;
-    const int maxXPos = static_cast<int>(windowResolution.x) + radius;
-    const int maxYPos = static_cast<int>(windowResolution.y) + radius;
+    const int maxXPos = static_cast<int>(sourceImageSize.x) + radius;
+    const int maxYPos = static_cast<int>(sourceImageSize.y) + radius;
     const int xpos = std::uniform_int_distribution<int>{minPos, maxXPos}(gen);
     const int ypos = std::uniform_int_distribution<int>{minPos, maxYPos}(gen);
 
@@ -189,14 +188,14 @@ Mutation ImageGen::randomCircle(std::mt19937& gen) {
 
 Mutation ImageGen::randomRect(std::mt19937& gen) {
     // SIZE: 1 <= xsize <= windowx / 4, 1 <= ysize <= windowy / 4
-    const int maxXSize = std::max(1, static_cast<int>(windowResolution.x / 4));
-    const int maxYSize = std::max(1, static_cast<int>(windowResolution.y / 4));
+    const int maxXSize = std::max(1, static_cast<int>(sourceImageSize.x / 4));
+    const int maxYSize = std::max(1, static_cast<int>(sourceImageSize.y / 4));
     const int xsize = std::uniform_int_distribution<int>{1, maxXSize}(gen);
     const int ysize = std::uniform_int_distribution<int>{1, maxYSize}(gen);
 
     // POSITION: -size <= pos <= windowSize
-    const int maxXPos = static_cast<int>(windowResolution.x);
-    const int maxYPos = static_cast<int>(windowResolution.y);
+    const int maxXPos = static_cast<int>(sourceImageSize.x);
+    const int maxYPos = static_cast<int>(sourceImageSize.y);
     const int xpos = std::uniform_int_distribution<int>{-xsize, maxXPos}(gen);
     const int ypos = std::uniform_int_distribution<int>{-ysize, maxYPos}(gen);
 
@@ -204,12 +203,12 @@ Mutation ImageGen::randomRect(std::mt19937& gen) {
 }
 
 sf::Color ImageGen::randomColor(std::mt19937& gen) {
-    std::uniform_int_distribution<int> colorDistrib(0, 255);
+    std::uniform_int_distribution<uint8_t> colorDistrib(0, 255);
     return {
-        static_cast<uint8_t>(colorDistrib(gen)),
-        static_cast<uint8_t>(colorDistrib(gen)),
-        static_cast<uint8_t>(colorDistrib(gen)),
-        static_cast<uint8_t>(colorDistrib(gen))
+        (colorDistrib(gen)),
+        (colorDistrib(gen)),
+        (colorDistrib(gen)),
+        (colorDistrib(gen))
     };
 }
 
