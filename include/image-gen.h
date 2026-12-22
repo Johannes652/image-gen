@@ -30,16 +30,16 @@ private:
     sf::Sprite displaySprite;
 
     void mutateCanvas(const Mutation& m);
-    int64_t evaluateDelta(const Mutation& m);
-    Mutation randomCircle(std::mt19937& gen);
-    Mutation randomRect(std::mt19937& gen);
-    sf::Color randomColor(std::mt19937& gen);
+    int64_t evaluateDelta(const Mutation& m) const;
+    Mutation randomCircle(std::mt19937& gen) const;
+    Mutation randomRect(std::mt19937& gen) const;
+    sf::Color randomColor(std::mt19937& gen) const;
     void save(const sf::Image& image) const;
 
     template <typename Func>
     void forEachSpan(const Mutation& m, Func&& fn) const;
 
-    using MutationGenerator = Mutation (ImageGen::*)(std::mt19937&);
+    using MutationGenerator = Mutation (ImageGen::*)(std::mt19937&) const;
     MutationGenerator generateMutation;
 
     std::vector<uint8_t> displayPixels;

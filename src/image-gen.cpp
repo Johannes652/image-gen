@@ -171,7 +171,7 @@ void ImageGen::mutateCanvas(const Mutation& m) {
     });
 }
 
-Mutation ImageGen::randomCircle(std::mt19937& gen) {
+Mutation ImageGen::randomCircle(std::mt19937& gen) const {
     // SIZE: 1 <= radius <= min(windowSize) / 4
     const int maxRadius = std::max(1, static_cast<int>(std::min(sourceImageSize.x, sourceImageSize.y) / 4));
     const int radius = std::uniform_int_distribution<int>{1, maxRadius}(gen);
@@ -186,7 +186,7 @@ Mutation ImageGen::randomCircle(std::mt19937& gen) {
     return { CircleShape{xpos, ypos, radius}, randomColor(gen) };
 }
 
-Mutation ImageGen::randomRect(std::mt19937& gen) {
+Mutation ImageGen::randomRect(std::mt19937& gen) const {
     // SIZE: 1 <= xsize <= windowx / 4, 1 <= ysize <= windowy / 4
     const int maxXSize = std::max(1, static_cast<int>(sourceImageSize.x / 4));
     const int maxYSize = std::max(1, static_cast<int>(sourceImageSize.y / 4));
@@ -202,7 +202,7 @@ Mutation ImageGen::randomRect(std::mt19937& gen) {
     return { RectShape{xpos, ypos, xsize, ysize}, randomColor(gen) };
 }
 
-sf::Color ImageGen::randomColor(std::mt19937& gen) {
+sf::Color ImageGen::randomColor(std::mt19937& gen) const {
     std::uniform_int_distribution<uint8_t> colorDistrib(0, 255);
     return {
         (colorDistrib(gen)),
@@ -242,7 +242,7 @@ void ImageGen::save(const sf::Image& image) const {
     }
 }
 
-int64_t ImageGen::evaluateDelta(const Mutation& m) {
+int64_t ImageGen::evaluateDelta(const Mutation& m) const {
     const int alpha = m.color.a;
     const int invAlpha = 255-alpha;
     const int rAlpha = m.color.r * alpha;
