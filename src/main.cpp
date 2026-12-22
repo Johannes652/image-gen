@@ -28,6 +28,6 @@ int main(int argc, char* argv[]) {
     else std::cout << "Successfully loaded image!\n";
     
     ImageGen imageGen(image, shapeType);
-    imageGen.Loop();
+    imageGen.loop();
     return 0;
 }   
